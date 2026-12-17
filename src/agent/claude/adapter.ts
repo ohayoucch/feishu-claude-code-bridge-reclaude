@@ -212,7 +212,10 @@ async function* createEventStream(
   let silentExitTimer: ReturnType<typeof setTimeout> | undefined;
   const closeSilentStdout = (): void => {
     silentExitTimer = setTimeout(() => {
-      if (!sawStdout && !child.stdout.readableEnded) child.stdout.destroy();
+      if (sawStdout || child.stdout.readableEnded) return;
+      // destroy() emits no 'end', so readline would never close on its own.
+      rl.close();
+      child.stdout.destroy();
     }, 50);
   };
   child.once('exit', closeSilentStdout);

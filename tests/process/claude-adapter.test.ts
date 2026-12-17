@@ -223,6 +223,53 @@ describe('ClaudeAdapter process contract', () => {
     );
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'ends the stream when a silent wrapper exits but leaves stdout held open',
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'claude-adapter-test-'));
+      cleanup.push(dir);
+      const path = join(dir, 'fake-wrapper.sh');
+      const holderPid = join(dir, 'holder.pid');
+      await writeFile(
+        path,
+        [
+          '#!/bin/sh',
+          'echo "account unavailable" >&2',
+          'sleep 30 &',
+          `echo $! > ${JSON.stringify(holderPid)}`,
+          'exit 1',
+        ].join('\n'),
+        'utf8',
+      );
+      await chmod(path, 0o755);
+
+      const run = new ClaudeAdapter({ binary: path }).run({
+        runId: 'run-held-stdout',
+        prompt: 'hi',
+        cwd: dir,
+      });
+      try {
+        expect(await collect(run.events)).toEqual([
+          {
+            type: 'error',
+            message: 'claude exited with code 1: account unavailable',
+            terminationReason: 'failed',
+          },
+        ]);
+      } finally {
+        const pid = Number((await readFile(holderPid, 'utf8').catch(() => '')).trim());
+        if (pid) {
+          try {
+            process.kill(pid);
+          } catch {
+            // already gone
+          }
+        }
+      }
+    },
+    3_000,
+  );
+
   it('waits for post-done process exit before stop fallback is needed', async () => {
     const fake = await createFakeClaude({
       lines: [{ type: 'result', session_id: 'sess-tail' }],
